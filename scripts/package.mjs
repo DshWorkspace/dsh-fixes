@@ -13,7 +13,7 @@ const archive = execFileSync(process.execPath, [
 ], { cwd: root, encoding: 'utf8' }).trim()
 
 // 清理本插件的旧归档，最多保留本次构建和最近三次历史构建。
-const pattern = new RegExp(`^${RegExp.escape(pkg.name)}-[0-9][\\w.+-]*\\.tgz$`)
+const pattern = new RegExp(`^(?:${RegExp.escape(pkg.name)}|dsh-firefox-shimmer)-[0-9][\\w.+-]*\\.tgz$`)
 const previous = await Promise.all((await readdir(artifacts, { withFileTypes: true }))
   .filter(file => file.isFile() && file.name !== archive && pattern.test(file.name))
   .map(async file => {

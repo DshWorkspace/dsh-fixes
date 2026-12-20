@@ -9,9 +9,10 @@ await build({
   bundle: true,
   format: 'cjs',
   platform: 'browser',
+  external: pkg.dsh.client.external,
   loader: { '.css': 'text' },
   banner: {
-    js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(pkg.name)}, factory: () => { const module = { exports: {} };`,
+    js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(pkg.name)}, factory: (require) => { const module = { exports: {} };`,
   },
   footer: { js: 'return module.exports; } });' },
 })

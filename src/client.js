@@ -1,13 +1,16 @@
 import css from './shimmer.css'
+import { installComposerFixes } from './composer.js'
 
-/** 在 Cordis 插件启停时同步装卸 DSH 文字扫光修复。 */
+/** 各浏览器共用粘贴修复，Firefox 额外修复软折行退格和文字扫光。 */
 export function apply(ctx) {
-  if (!CSS.supports('-moz-appearance', 'none')) return
+  const firefox = CSS.supports('-moz-appearance', 'none')
+  ctx.inject(['slots', 'conversation', 'sessions'], scope => installComposerFixes(scope, firefox))
+  if (!firefox) return
 
   ctx.effect(() => {
     const style = document.createElement('style')
     style.textContent = css
     document.head.append(style)
     return () => style.remove()
-  }, 'firefox-shimmer: TextShimmer')
+  }, 'dsh-fixes: TextShimmer')
 }

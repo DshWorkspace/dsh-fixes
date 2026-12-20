@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict'
+import { execFile, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { dirname, join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { promisify } from 'node:util'
+import { chromium, firefox } from 'playwright-core'
+import pkg from '../package.json' with { type: 'json' }
+
+const root = dirname(import.meta.dirname)
+const runtime = join(root, '.runtime')
+const dsh = process.env.DSH_BIN || 'dsh'
+const archive = join(root, 'artifacts', pkg.name + '-' + pkg.version + '.tgz')
+
+/** 隔离的 Web Profile，两个工作区分别持有不同的编辑器实例。 */
+async function seed(home) {
+  const now = new Date().toISOString()
+  const workspaces = {}
+  for (const title of ['Test', 'Other']) {
+    const path = join(home, title)
+    await mkdir(path)
+    workspaces[crypto.randomUUID()] = { title, path, sessionIds: [], createdAt: now, updatedAt: now }
+  }
+  const workspaceIds = Object.keys(workspaces)
+  await mkdir(join(home, 'storages'))
+  await writeFile(join(home, 'storages/workspace.json'), JSON.stringify({
+    unit: { name: 'workspace', version: 2 },
+    global: { initialized: true, workspaceIds, defaultWorkspaceId: workspaceIds[0], pinnedSessionIds: [], archivedSessionIds: [] },
+    tables: { workspaces },
+  }))
+}
+
+async function settle(page) {
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+}
+
+/** 读编辑器存储的正文，区分真实换行、预编辑占位字符和浏览器补的 br。 */
+async function draft(input) {
+  return input.evaluate(el => el.__lexicalEditor.getEditorState().toJSON().root.children.map(paragraph =>
+    paragraph.children.map(node => node.type === 'linebreak' ? '\n' : node.text).join('')).join('\n'))
+}
+
+async function paste(input, text) {
+  // Firefox 的合成 ClipboardEvent 会忽略构造参数里的 clipboardData。
+  await input.evaluate((el, text) => {
+    const data = new DataTransfer()
+    data.setData('text/plain', text)
+    const event = new ClipboardEvent('paste', { cancelable: true, bubbles: true })
+    Object.defineProperty(event, 'clipboardData', { value: data })
+    el.dispatchEvent(event)
+  }, text)
+  await settle(input.page())
+}
+
+async function checkPaste(page, input, engine) {
+  const text = '第一行\n第二行\n第三行\n第四行'
+  await input.click()
+  await input.press('Control+a')
+  await paste(input, text)
+  assert.equal(await draft(input), text)
+  const height = () => input.evaluate(el => el.offsetHeight)
+  const base = await height()
+  const line = await input.evaluate(el => parseFloat(getComputedStyle(el).lineHeight))
+  await input.press('Control+a')
+  await paste(input, text + '\n')
+  assert.equal(await draft(input), text + '\n')
+  const before = await height()
+  if (engine === chromium) {
+    const cdp = await page.context().newCDPSession(page)
+    await input.press('Control+Home')
+    await input.press('ArrowRight')
+    await settle(page)
+    const ime = text => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+    for (const commit of [false, true]) {
+      await ime('t')
+      await settle(page)
+      assert.equal(await height(), before, '首行预编辑不能撑高输入框')
+      if (commit) await page.keyboard.insertText('他')
+      else await ime('')
+      await settle(page)
+      assert.equal(await height(), before)
+      assert.equal(await draft(input), (commit ? text.replace('第一', '第他一') : text) + '\n')
+    }
+  }
+  assert.equal(before, base + line, '粘贴时就要显示用户保留的末尾空行')
+  const previous = await draft(input)
+  await input.press('Control+a')
+  await paste(input, '头\t尾\r\n\r\n\uFFFC')
+  assert.equal(await draft(input), '头\t尾\n\n')
+  await input.press('Control+z')
+  await settle(page)
+  assert.equal(await draft(input), previous, '一次撤销恢复粘贴前的正文')
+  await input.press('Control+Shift+z')
+  await settle(page)
+  assert.equal(await draft(input), '头\t尾\n\n')
+  await page.keyboard.insertText('后')
+  await settle(page)
+  assert.equal(await draft(input), '头\t尾\n\n后')
+}
+
+async function checkBackspace(page, input) {
+  await input.click()
+  await input.press('Control+a')
+  const text = 'abcdefghij'.repeat(24)
+  await page.keyboard.insertText(text)
+  await settle(page)
+  // 用真实排版找到折行边界，不假定字体、行宽和每行字数。
+  const point = await input.evaluate(el => {
+    const rects = el.querySelector('[data-lexical-text]').getClientRects()
+    if (rects.length < 2) throw new Error('没有自动折行')
+    return [rects[0].right - 1, rects[0].top + rects[0].height / 2]
+  })
+  await page.mouse.click(...point)
+  await settle(page)
+  const offset = () => input.evaluate(el => el.ownerDocument.getSelection().focusOffset)
+  const end = await offset()
+  assert.ok(end > 2 && end < text.length)
+  await input.press('Backspace')
+  await settle(page)
+  assert.equal(await draft(input), text.slice(0, end - 1) + text.slice(end), '自动折行处应只删除前一个字')
+  assert.equal(await offset(), end - 1)
+  await input.press('Backspace')
+  await settle(page)
+  assert.equal(await draft(input), text.slice(0, end - 2) + text.slice(end))
+  assert.equal(await offset(), end - 2)
+  await input.press('Control+a')
+  await page.keyboard.insertText('abc')
+  await input.press('Shift+Enter')
+  await page.keyboard.insertText('def')
+  await input.press('Control+Home')
+  await input.press('End')
+  await settle(page)
+  await input.press('Backspace')
+  await settle(page)
+  assert.equal(await draft(input), 'ab\ndef')
+  await input.press('Shift+ArrowLeft')
+  await settle(page)
+  await input.press('Backspace')
+  await settle(page)
+  assert.equal(await draft(input), 'a\ndef')
+}
+
+async function checkLifecycle(page, input) {
+  const toggle = page.locator('[data-plugin-package="dsh-fixes"]').getByRole('switch')
+  for (const enabled of [false, true]) {
+    await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+    await toggle.click()
+    await page.waitForFunction(value => document.querySelector(
+      '[data-plugin-package="dsh-fixes"] [role=switch][aria-checked=' + value + ']:enabled'), enabled)
+    await page.locator('button[aria-label="New session in Test"]').evaluate(button => button.click())
+    await input.click()
+    await input.press('Control+a')
+    await paste(input, 'first\nsecond\n')
+    assert.equal(await draft(input), 'first\nsecond\n')
+    assert.equal(await input.locator('br:not([data-lexical-managed-linebreak])').count(), enabled ? 2 : 0)
+  }
+}
+
+/** 本地模拟模型暂不回复，让 DSH 保持真实的生成状态。 */
+async function checkShimmer(page, input, engine) {
+  await input.press('Control+a')
+  await page.keyboard.insertText('fixture')
+  await page.getByRole('button', { name: 'Send message', exact: true }).click()
+  // 详细视图中还会保留隐藏的工具行，只测实际显示的扫光。
+  const sweep = page.locator('[data-shimmer=true] > [aria-hidden=true][inert] > span:visible').first()
+  await sweep.waitFor()
+  if (engine === firefox) {
+    const position = await sweep.evaluate(node => getComputedStyle(node).maskPosition)
+    await page.waitForFunction(([node, initial]) => getComputedStyle(node).maskPosition !== initial, [await sweep.elementHandle(), position])
+    assert.deepEqual(await sweep.evaluate(node => [node, node.firstElementChild].map(el => getComputedStyle(el).transform)), ['none', 'none'])
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await sweep.waitFor({ state: 'hidden' })
+  } else {
+    assert.notEqual(await sweep.evaluate(node => getComputedStyle(node).transform), 'none')
+  }
+  await page.getByRole('button', { name: 'Stop generating', exact: true }).click()
+}
+
+async function check(engine, url, env) {
+  const browser = await engine.launch({ executablePath: engine === firefox ? process.env.FIREFOX_BIN : process.env.CHROMIUM_BIN, env })
+  try {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US', reducedMotion: 'no-preference' })
+    page.setDefaultTimeout(8000)
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.route('**/*', route => new URL(route.request().url()).origin === new URL(url).origin ? route.continue() : route.abort())
+    await page.goto(url)
+    if (engine === firefox) await page.getByRole('button', { name: 'Continue', exact: true }).click()
+    const input = page.locator('[data-composer-input][contenteditable=true]:visible')
+    await input.waitFor()
+    await checkPaste(page, input, engine)
+    const session = await input.evaluate(el => el.closest('[data-conversation-session]').dataset.conversationSession)
+    await page.locator('button[aria-label="New session in Other"]').evaluate(button => button.click())
+    await page.waitForFunction(id => document.querySelector('[data-conversation-session]')?.dataset.conversationSession !== id, session)
+    await checkBackspace(page, input)
+    await checkLifecycle(page, input)
+    await checkShimmer(page, input, engine)
+    assert.deepEqual(errors, [])
+    console.log('通过 DSH Web 验收', engine.name(), browser.version())
+  } finally {
+    await browser.close()
+  }
+}
+
+await mkdir(runtime, { recursive: true })
+process.env.TMPDIR = runtime
+const home = await mkdtemp(join(runtime, 'web-'))
+const model = createServer(request => request.resume())
+model.listen(0, '127.0.0.1')
+await once(model, 'listening')
+const env = {
+  ...process.env, HOME: home, DSH_HOME: home, XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'),
+  DEEPSEEK_API_KEY: 'fixture', DEEPSEEK_BASE_URL: 'http://127.0.0.1:' + model.address().port, CI: '1',
+  npm_config_cache: join(runtime, 'npm-cache'), pnpm_config_store_dir: join(runtime, 'pnpm-store'),
+}
+let server, exited
+try {
+  await seed(home)
+  await promisify(execFile)(dsh, ['plugin', '--profile', 'web', 'add', archive], { env, cwd: home, timeout: 120000 })
+  server = spawn(dsh, ['web', '--no-open', '--host', '127.0.0.1', '--port', '0'], { env, cwd: home, stdio: ['ignore', 'pipe', 'inherit'] })
+  exited = once(server, 'close')
+  const lines = createInterface({ input: server.stdout, signal: AbortSignal.timeout(30000) })
+  let url
+  for await (const line of lines) {
+    if (line.startsWith('dsh web: ')) { url = line.slice('dsh web: '.length); break }
+  }
+  assert.ok(url, 'DSH Web 未启动')
+  // 首次使用确认由同一 Profile 共享，依次运行以免两页互相关闭对话框。
+  await check(firefox, url, env)
+  await check(chromium, url, env)
+} finally {
+  if (server?.exitCode === null) server.kill()
+  await exited
+  model.closeAllConnections()
+  model.close()
+  await rm(home, { recursive: true, force: true })
+}
