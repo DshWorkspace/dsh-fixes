@@ -1,6 +1,6 @@
 # DSH Fixes
 
-在原 Firefox Shimmer 仓库延续开发，沿用现有 Web 插件入口和构建流程。包名和 DSH 插件 ID 统一为 `dsh-fixes`，保留仓库历史、本地目录和当前版本。旧包用户需要卸载 `dsh-firefox-shimmer` 后再安装新包。远端仓库改名、工作区跟踪清单切换和 npm 首发在迁移发布时一起处理。
+在原 Firefox Shimmer 仓库延续开发，沿用现有 Web 插件入口和构建流程。包名和 DSH 插件 ID 统一为 `dsh-fixes`，保留仓库历史、旧标签和本地目录。旧包用户需要卸载 `dsh-firefox-shimmer` 后再安装新包。GitHub 仓库和工作区跟踪项同步改为 `dsh-fixes`。新包先以 `0.2.0-rc.0` 发布至 npm 的 `next`，再由 `DshWorkspace/dsh-fixes` 的 `build.yml` 通过 Trusted Publishing 发布正式版。
 
 ## 修复范围
 

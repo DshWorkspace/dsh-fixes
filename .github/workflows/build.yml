@@ -71,7 +71,6 @@ jobs:
       - run: npm publish "./artifacts/$ARCHIVE" --access public
         env:
           ARCHIVE: ${{ needs.build.outputs.archive }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   github-release:
     needs: build
