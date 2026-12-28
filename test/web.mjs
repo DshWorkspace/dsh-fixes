@@ -176,19 +176,38 @@ async function checkSlashMenu(page, input) {
   await input.press('Escape')
   await menu.waitFor({ state: 'detached' })
   assert.equal(await draft(input), '/plan')
-  await input.press('Control+a')
+
+  // 空格将命令转换成独立节点。删除分隔符后，原生处理应先选中命令，再删除。
+  await input.press('Space')
+  const command = input.locator('[data-composer-command="plan"]')
+  await command.waitFor()
+  assert.equal(await draft(input), '/plan ')
+  await input.press('Backspace')
+  await settle(page)
+  assert.equal(await draft(input), '/plan')
+  assert.equal(await command.getAttribute('data-selected'), null)
+  await input.press('Backspace')
+  await settle(page)
+  assert.equal(await command.getAttribute('data-selected'), '')
+  await input.press('Backspace')
+  await settle(page)
+  assert.equal(await draft(input), '')
+
   await paste(input, '@menu-ref')
   await menu.getByRole('option').filter({ hasText: 'menu-reference.txt' }).waitFor()
   await input.press('Escape')
 }
 
 async function checkLifecycle(page, input) {
-  const toggle = page.locator('[data-plugin-package="dsh-fixes"]').getByRole('switch')
+  const entry = page.locator('[data-plugin-package="dsh-fixes"]')
+  const toggle = page.getByRole('switch', { name: 'Enable dsh-fixes', exact: true })
   for (const enabled of [false, true]) {
     await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+    // 旧版在卡片上提供开关，新版要从列表进入详情。只切换整包，不操作组件开关。
+    await entry.waitFor()
+    if (!await entry.getByRole('switch').count()) await entry.getByRole('button').click()
     await toggle.click()
-    await page.waitForFunction(value => document.querySelector(
-      '[data-plugin-package="dsh-fixes"] [role=switch][aria-checked=' + value + ']:enabled'), enabled)
+    await toggle.and(page.locator(`[aria-checked="${enabled}"]:enabled`)).waitFor()
     await page.locator('button[aria-label="New session in Test"]').evaluate(button => button.click())
     await input.click()
     await input.press('Control+a')

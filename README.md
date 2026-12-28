@@ -7,6 +7,9 @@
 - Firefox 自动折行处可以正常按 Backspace 删除前一个字符。
 - Firefox 会话计时和工具状态保留扫光动画，避免文字重影。
 
-已验证 DSH Web `0.2.3-alpha.3` 和 `0.3.0-rc.2`（Firefox 132、Chromium 131），以及 `0.3.0-rc.2` 的 Codex 模式（Firefox 132、162 和 Chromium 131）。
+兼容 DSH `0.3.x` 和 `0.4.x`。已验证以下环境。
+
+- DSH Web `0.3.0-rc.2`、`0.4.0-rc.1`（Firefox 132、Chromium 131）。
+- DSH `0.3.0-rc.2` 的 Codex 模式（Firefox 132、162 和 Chromium 131）。
 
 从 `dsh-firefox-shimmer` 迁移请看[安装指南](manual/安装指南.md)。
