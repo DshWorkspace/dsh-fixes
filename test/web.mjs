@@ -21,6 +21,7 @@ async function seed(home) {
   for (const title of ['Test', 'Other']) {
     const path = join(home, title)
     await mkdir(path)
+    await writeFile(join(path, 'menu-reference.txt'), '')
     workspaces[crypto.randomUUID()] = { title, path, sessionIds: [], createdAt: now, updatedAt: now }
   }
   const workspaceIds = Object.keys(workspaces)
@@ -142,6 +143,45 @@ async function checkBackspace(page, input) {
   assert.equal(await draft(input), 'a\ndef')
 }
 
+/** 空结果会在同一帧内自动关闭，单看输入后的最终状态捕捉不到闪现。 */
+async function checkSlashMenu(page, input) {
+  const menu = page.locator('[data-trigger-menu]')
+  await input.click()
+  await input.press('Control+a')
+  await paste(input, '查看 /tmp/目录')
+  await menu.waitFor({ state: 'detached' })
+  const stop = await page.evaluateHandle(() => {
+    let openings = 0
+    const observer = new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node.nodeType === 1 && (node.matches('[data-trigger-menu]') || node.querySelector('[data-trigger-menu]'))) openings++
+      }
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+    return () => { observer.disconnect(); return openings }
+  })
+  await input.press('a')
+  await input.press('b')
+  await page.keyboard.insertText('，继续输入')
+  await settle(page)
+  const openings = await stop.evaluate(read => read())
+  await stop.dispose()
+  assert.equal(await draft(input), '查看 /tmp/目录ab，继续输入')
+  assert.equal(openings, 0, '路径和正文没有匹配项时不应短暂挂载命令菜单')
+
+  await input.press('Control+a')
+  await paste(input, '/planx')
+  await input.press('Backspace')
+  await menu.getByRole('option').filter({ hasText: /plan/i }).first().waitFor()
+  await input.press('Escape')
+  await menu.waitFor({ state: 'detached' })
+  assert.equal(await draft(input), '/plan')
+  await input.press('Control+a')
+  await paste(input, '@menu-ref')
+  await menu.getByRole('option').filter({ hasText: 'menu-reference.txt' }).waitFor()
+  await input.press('Escape')
+}
+
 async function checkLifecycle(page, input) {
   const toggle = page.locator('[data-plugin-package="dsh-fixes"]').getByRole('switch')
   for (const enabled of [false, true]) {
@@ -155,6 +195,20 @@ async function checkLifecycle(page, input) {
     await paste(input, 'first\nsecond\n')
     assert.equal(await draft(input), 'first\nsecond\n')
     assert.equal(await input.locator('br:not([data-lexical-managed-linebreak])').count(), enabled ? 2 : 0)
+    // 停用插件后，Chromium 可能把光标放在粘贴的末尾换行之前。用空草稿验证两个入口。
+    await input.press('Control+a')
+    await input.press('Backspace')
+    await settle(page)
+    assert.equal(await draft(input), '')
+    const command = page.locator('[data-trigger-menu] [id^="dsh-slash-option-command-"]').first()
+    await page.getByRole('button', { name: 'Add files or run commands' }).click()
+    await command.waitFor()
+    await input.press('Escape')
+    await command.waitFor({ state: 'detached' })
+    await input.press('/')
+    await command.waitFor()
+    await input.press('Escape')
+    if (enabled) await checkSlashMenu(page, input)
   }
 }
 
@@ -190,6 +244,7 @@ async function check(engine, url, env) {
     if (engine === firefox) await page.getByRole('button', { name: 'Continue', exact: true }).click()
     const input = page.locator('[data-composer-input][contenteditable=true]:visible')
     await input.waitFor()
+    await checkSlashMenu(page, input)
     await checkPaste(page, input, engine)
     const session = await input.evaluate(el => el.closest('[data-conversation-session]').dataset.conversationSession)
     await page.locator('button[aria-label="New session in Other"]').evaluate(button => button.click())
