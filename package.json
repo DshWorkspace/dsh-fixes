@@ -1,6 +1,6 @@
 {
   "name": "dsh-fixes",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "icon": "./assets/fixes-icon.svg",
   "description": "修复 DeepSeek Harness Web 的命令菜单闪现、多行粘贴和输入法高度跳动，以及 Firefox 折行退格失效和扫光重影",
   "repository": {
