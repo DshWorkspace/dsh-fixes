@@ -207,6 +207,7 @@ async function checkComponents(page, enabled) {
   const row = id => rows.locator(`[data-plugin-row$=":${id}"]`)
   const identifiers = id => row(id).locator('code:visible').allTextContents()
   const example = row('fixture-parts')
+  const identifier = example.locator('code:visible').first()
   const configure = example.getByRole('button', { name: 'Configure Example' })
   const description = example.getByText('Component description', { exact: true })
   const font = locator => locator.evaluate(node => getComputedStyle(node).fontFamily)
@@ -216,10 +217,20 @@ async function checkComponents(page, enabled) {
   assert.deepEqual(await identifiers('Example'), ['fixture-parts'])
   assert.deepEqual(await identifiers('fixture-parts'), enabled ? ['fixture-parts'] : ['fixture-parts', 'fixture-parts'])
   const textFont = await font(configure)
-  const codeFont = await font(example.locator('code:visible').first())
+  const codeFont = await font(identifier)
   assert.notEqual(textFont, codeFont)
   assert.equal(await font(description), enabled ? textFont : codeFont)
-  if (!enabled) return
+
+  // 模拟 DSH 切换代码字体，检查已挂载的标识以及进入配置页后重新渲染的标识。
+  const override = await page.addStyleTag({ content: 'body { --dsh-font-family-code: FixtureMono; }' })
+  const customFont = await font(identifier)
+  assert.equal(await font(description), enabled ? textFont : codeFont)
+  if (!enabled) {
+    assert.equal(customFont, codeFont)
+    await override.evaluate(node => node.remove())
+    return
+  }
+  assert.match(customFont, /^FixtureMono,/)
   assert.equal(await font(row('extra-1').getByText('Component description')), textFont)
 
   const filter = rows.getByRole('searchbox')
@@ -235,11 +246,14 @@ async function checkComponents(page, enabled) {
     const detail = page.locator(`[data-plugin-row-detail="fixture-parts#${id}"]`)
     await detail.getByText('Fixture settings').waitFor()
     assert.deepEqual(await detail.locator('code:visible').allTextContents(), expected)
+    for (const code of await detail.locator('code:visible').all()) assert.equal(await font(code), customFont)
     assert.equal(await font(detail.getByText('Component description')), textFont)
     await detail.getByRole('button', { name: 'Back to Example' }).click()
     await example.waitFor()
     assert.deepEqual(await identifiers('fixture-parts'), ['fixture-parts'])
   }
+  await override.evaluate(node => node.remove())
+  assert.equal(await font(identifier), codeFont)
 }
 
 async function checkLifecycle(page, input) {
