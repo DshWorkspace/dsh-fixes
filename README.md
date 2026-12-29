@@ -1,6 +1,6 @@
 # <img src="assets/fixes-icon.svg" width="30" height="30" alt=""> DSH Fixes
 
-修复 DeepSeek Harness Web 和 Codex 模式的输入框、动画和插件管理页显示问题。
+修复 DeepSeek Harness Web 的显示与交互问题，支持 Codex 模式。
 
 - 默认在空闲的主输入框编辑排队消息，已有草稿或附件时仍在行内编辑。可在插件详情中关闭此选项。
 - 插件的组件列表和配置页不再重复显示相同的技术名称。技术名称跟随 DSH 的代码字体设置，描述使用正文字体。
