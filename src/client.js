@@ -1,10 +1,12 @@
 import css from './shimmer.css'
 import { installComposerFixes } from './composer.js'
+import { installPluginRowFix } from './plugin-rows.js'
 import { installSlashMenuFix } from './slash-menu.js'
 
-/** 各浏览器共用输入栏和命令菜单修复，Firefox 额外修复软折行退格和文字扫光。 */
+/** 各浏览器共用输入栏、命令菜单和插件列表修复，Firefox 额外修复软折行退格和文字扫光。 */
 export function apply(ctx) {
   const firefox = CSS.supports('-moz-appearance', 'none')
+  ctx.inject(['slots'], installPluginRowFix)
   ctx.inject(['slots'], installSlashMenuFix)
   ctx.inject(['slots', 'conversation', 'sessions'], scope => installComposerFixes(scope, firefox))
   if (!firefox) return

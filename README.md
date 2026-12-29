@@ -1,7 +1,8 @@
 # <img src="assets/fixes-icon.svg" width="30" height="30" alt=""> DSH Fixes
 
-修复 DeepSeek Harness Web 和 Codex 模式的原生输入框和动画问题。
+修复 DeepSeek Harness Web 和 Codex 模式的输入框、动画和插件管理页显示问题。
 
+- 插件的组件列表和配置页不再重复显示相同的技术名称，列表描述使用正文字体。
 - 在路径等含 `/` 的正文后继续打字时，没有匹配项的命令菜单不再反复闪现。
 - 粘贴多行文字后，末尾空行会立即显示，使用输入法时输入框高度保持稳定。
 - Firefox 自动折行处可以正常按 Backspace 删除前一个字符。

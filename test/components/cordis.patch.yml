@@ -1,0 +1,13 @@
+- insert:
+    - { id: fixture-parts, name: fixture-parts }
+    - { id: alias, name: fixture-parts, disabled: true }
+    - { id: Example, name: fixture-parts, disabled: true }
+    # 超过十行才会出现原生筛选框。
+    - { id: extra-1, name: fixture-parts, disabled: true }
+    - { id: extra-2, name: fixture-parts, disabled: true }
+    - { id: extra-3, name: fixture-parts, disabled: true }
+    - { id: extra-4, name: fixture-parts, disabled: true }
+    - { id: extra-5, name: fixture-parts, disabled: true }
+    - { id: extra-6, name: fixture-parts, disabled: true }
+    - { id: extra-7, name: fixture-parts, disabled: true }
+    - { id: extra-8, name: fixture-parts, disabled: true }

@@ -198,6 +198,50 @@ async function checkSlashMenu(page, input) {
   await input.press('Escape')
 }
 
+/** 用同一模块的多个行 ID 验证标题、描述、配置入口和原生筛选。 */
+async function checkComponents(page, enabled) {
+  const entry = page.locator('[data-plugin-package="fixture-parts"]')
+  if (!await entry.isVisible()) await page.getByRole('button', { name: 'Back to plugins' }).click()
+  await entry.getByRole('button').click()
+  const rows = page.locator('[data-plugin-detail="fixture-parts"] [data-plugin-rows]')
+  const row = id => rows.locator(`[data-plugin-row$=":${id}"]`)
+  const identifiers = id => row(id).locator('code:visible').allTextContents()
+  const example = row('fixture-parts')
+  const configure = example.getByRole('button', { name: 'Configure Example' })
+  const description = example.getByText('Component description', { exact: true })
+  const font = locator => locator.evaluate(node => getComputedStyle(node).fontFamily)
+  await configure.waitFor()
+  await description.waitFor()
+  assert.deepEqual(await identifiers('alias'), ['alias', 'fixture-parts'])
+  assert.deepEqual(await identifiers('Example'), ['fixture-parts'])
+  assert.deepEqual(await identifiers('fixture-parts'), enabled ? ['fixture-parts'] : ['fixture-parts', 'fixture-parts'])
+  const textFont = await font(configure)
+  const codeFont = await font(example.locator('code:visible').first())
+  assert.notEqual(textFont, codeFont)
+  assert.equal(await font(description), enabled ? textFont : codeFont)
+  if (!enabled) return
+  assert.equal(await font(row('extra-1').getByText('Component description')), textFont)
+
+  const filter = rows.getByRole('searchbox')
+  await filter.fill('alias')
+  await example.waitFor({ state: 'detached' })
+  assert.deepEqual(await identifiers('alias'), ['alias', 'fixture-parts'])
+  await filter.clear()
+  await example.waitFor()
+  assert.deepEqual(await identifiers('fixture-parts'), ['fixture-parts'])
+  for (const id of ['fixture-parts', 'alias', 'Example']) {
+    const expected = await identifiers(id)
+    await row(id).getByRole('button', { name: 'Configure Example' }).click()
+    const detail = page.locator(`[data-plugin-row-detail="fixture-parts#${id}"]`)
+    await detail.getByText('Fixture settings').waitFor()
+    assert.deepEqual(await detail.locator('code:visible').allTextContents(), expected)
+    assert.equal(await font(detail.getByText('Component description')), textFont)
+    await detail.getByRole('button', { name: 'Back to Example' }).click()
+    await example.waitFor()
+    assert.deepEqual(await identifiers('fixture-parts'), ['fixture-parts'])
+  }
+}
+
 async function checkLifecycle(page, input) {
   const entry = page.locator('[data-plugin-package="dsh-fixes"]')
   const toggle = page.getByRole('switch', { name: 'Enable dsh-fixes', exact: true })
@@ -208,6 +252,7 @@ async function checkLifecycle(page, input) {
     if (!await entry.getByRole('switch').count()) await entry.getByRole('button').click()
     await toggle.click()
     await toggle.and(page.locator(`[aria-checked="${enabled}"]:enabled`)).waitFor()
+    await checkComponents(page, enabled)
     await page.locator('button[aria-label="New session in Test"]').evaluate(button => button.click())
     await input.click()
     await input.press('Control+a')
@@ -292,7 +337,9 @@ const env = {
 let server, exited
 try {
   await seed(home)
-  await promisify(execFile)(dsh, ['plugin', '--profile', 'web', 'add', archive], { env, cwd: home, timeout: 120000 })
+  const fixture = 'file:' + join(import.meta.dirname, 'components')
+  await promisify(execFile)(dsh, ['plugin', '--profile', 'web', 'add', archive, fixture, '--offline', '--ignore-scripts'],
+    { env, cwd: home, timeout: 120000 })
   server = spawn(dsh, ['web', '--no-open', '--host', '127.0.0.1', '--port', '0'], { env, cwd: home, stdio: ['ignore', 'pipe', 'inherit'] })
   exited = once(server, 'close')
   const lines = createInterface({ input: server.stdout, signal: AbortSignal.timeout(30000) })
