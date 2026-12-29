@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "非官方修复与体验改进",
+    "description": "修复 DeepSeek Harness Web 的显示和输入问题，改进会话与插件管理等常用操作。"
+  }
+}

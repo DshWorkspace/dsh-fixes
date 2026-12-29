@@ -2,7 +2,7 @@
   "name": "dsh-fixes",
   "version": "0.2.1",
   "icon": "./assets/fixes-icon.svg",
-  "description": "修复 DSH Web 的显示与交互问题",
+  "description": "为 DeepSeek Harness Web 提供非官方修复与体验改进",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/DshWorkspace/dsh-fixes.git"
@@ -14,11 +14,13 @@
   "exports": {
     ".": "./src/host.js",
     "./client": "./dist/client.js",
+    "./locale/*.json": "./locale/*.json",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
   "files": [
     "assets/fixes-icon.svg",
+    "locale/",
     "src/host.js",
     "dist/client.js",
     "cordis.patch.yml",
@@ -30,7 +32,7 @@
     },
     "client": {
       "platform": "web",
-      "external": ["react", "@deepseek-ai/dsh-client-store", "@deepseek-ai/dsh-client-ui-primitives"]
+      "external": ["react", "react-dom", "@deepseek-ai/dsh-client-store", "@deepseek-ai/dsh-client-ui-primitives"]
     }
   },
   "scripts": {

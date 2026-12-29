@@ -1,0 +1,28 @@
+/* 保留原生标题的截断宽度及拖选行为。标题前可能还有上级会话的分隔符。 */
+[data-dsh-rename] {
+  -webkit-app-region: no-drag;
+  cursor: pointer;
+}
+
+[data-dsh-rename] > span:has(+ [data-slot="conversation.session.header.lineage"]) {
+  cursor: pointer;
+  user-select: text;
+  text-underline-offset: 3px;
+}
+
+/* 预留笔形图标的位置，鼠标落在图标上时仍由原生标题接收右键。 */
+[data-dsh-rename] > svg {
+  flex: none;
+  margin-inline-start: -6px;
+  color: var(--dsw-alias-label-secondary);
+  pointer-events: none;
+  opacity: 0;
+}
+
+[data-dsh-rename]:is(:hover, :focus-visible) > span:has(+ [data-slot="conversation.session.header.lineage"]) {
+  text-decoration: underline;
+}
+
+[data-dsh-rename]:is(:hover, :focus-visible) > svg {
+  opacity: 1;
+}

@@ -14,8 +14,13 @@ const labels = {
     unsupported: '此消息有无法转入草稿的内容，仍在队列中编辑。',
     conflict: '另有撤回的草稿，当前输入已保留。',
     merge: '追加到当前草稿', reviewed: '已核对，保留草稿',
-    title: '在主输入框编辑排队消息', error: '无法保存排队消息编辑设置。',
-    description: '点编辑将消息撤回到主输入框，重新排队时放到队尾。已有草稿时仍在行内编辑。',
+    summary: '顶栏重命名与排队消息编辑',
+    rename: '重命名会话',
+    'rename.title': '单击顶栏会话标题重命名',
+    'rename.description': '悬停时显示下划线和编辑图标，单击打开重命名弹窗。',
+    'rename.error': '无法保存顶栏重命名设置。',
+    'queue.title': '在主输入框编辑排队消息', 'queue.error': '无法保存排队消息编辑设置。',
+    'queue.description': '点编辑将消息撤回到主输入框，重新排队时放到队尾。已有草稿时仍在行内编辑。',
   },
   en: {
     withdrawing: 'Withdrawing… Keep editing. Sending is available after confirmation.',
@@ -26,15 +31,18 @@ const labels = {
     unsupported: 'Some content cannot be moved to the main input. Edit inline instead.',
     conflict: 'A withdrawn draft is also available. Your current input was kept.',
     merge: 'Append to draft', reviewed: 'Checked, keep draft',
-    title: 'Edit queued messages in the main input', error: 'Could not save the queue editing preference.',
-    description: 'Withdraw to the main input. Queueing again moves it to the end. Existing drafts keep editing inline.',
+    summary: 'Session title and queued message editing',
+    rename: 'Rename session',
+    'rename.title': 'Rename sessions by clicking the header title',
+    'rename.description': 'Show an underline and pencil on hover. Click to open the rename dialog.',
+    'rename.error': 'Could not save the session rename preference.',
+    'queue.title': 'Edit queued messages in the main input', 'queue.error': 'Could not save the queue editing preference.',
+    'queue.description': 'Withdraw to the main input. Queueing again moves it to the end. Existing drafts keep editing inline.',
   },
 }
 
-function Settings({ view, preference, rows, t }) {
+function Preference({ preference, Row, t }) {
   const checked = useSyncExternalStore(preference.subscribe, preference.getSnapshot)
-  const Row = useSyncExternalStore(rows.subscribe, rows.getSnapshot)
-  if (view === 'summary') return t('title')
   if (!Row) return h('label', null, t('title'), ' ', h(Switch, { label: t('title'), checked, onChange: preference.set }))
   // 借用通用设置中的原生开关行，读写只连接本插件的浏览器偏好。
   return h(Row, {
@@ -44,8 +52,18 @@ function Settings({ view, preference, rows, t }) {
   })
 }
 
+function Settings({ view, preferences, rows, t }) {
+  const Row = useSyncExternalStore(rows.subscribe, rows.getSnapshot)
+  if (view === 'summary') return t('summary')
+  return Object.entries(preferences).map(([key, preference]) =>
+    h(Preference, { key, preference, Row, t: field => t(key + '.' + field) }))
+}
+
 export function installSettings(ctx) {
-  const preference = createSnapshotStore(true, { persist: { name: 'dsh.fixes.queue-in-composer' } })
+  const preferences = {
+    rename: createSnapshotStore(true, { persist: { name: 'dsh.fixes.rename-in-header' } }),
+    queue: createSnapshotStore(true, { persist: { name: 'dsh.fixes.queue-in-composer' } }),
+  }
   ctx.effect(() => ctx.locale.register(name, labels))
   const rows = {
     subscribe: listener => ctx.slots.subscribe(display, listener),
@@ -59,8 +77,8 @@ export function installSettings(ctx) {
     scope.slots.register({
       name: owner ? 'plugins.row.config' : 'plugins.bundle.config',
       key: owner ? owner.name + '#' + name : name, locale: name,
-      inject: () => ({ preference, rows }),
+      inject: () => ({ preferences, rows }),
     }, Settings)
   }).dispose)
-  return preference
+  return preferences
 }

@@ -258,11 +258,12 @@ async function checkComponents(page, enabled) {
 
 async function checkLifecycle(page, input) {
   const entry = page.locator('[data-plugin-package="dsh-fixes"]')
-  const toggle = page.getByRole('switch', { name: 'Enable dsh-fixes', exact: true })
+  const title = 'Unofficial Fixes & Improvements'
+  const toggle = page.getByRole('switch', { name: 'Enable ' + title, exact: true })
   for (const enabled of [false, true]) {
     await page.getByRole('button', { name: 'Plugins', exact: true }).click()
     // 旧版在卡片上提供开关，新版要从列表进入详情。只切换整包，不操作组件开关。
-    await entry.waitFor()
+    await entry.getByText(title, { exact: true }).waitFor()
     if (!await entry.getByRole('switch').count()) await entry.getByRole('button').click()
     await toggle.click()
     await toggle.and(page.locator(`[aria-checked="${enabled}"]:enabled`)).waitFor()
@@ -398,14 +399,70 @@ async function checkQueue(page, input) {
   await dock.waitFor({ state: 'detached' })
 }
 
-async function checkQueueSetting(page, input) {
+/** 标题、笔形图标和键盘共用原生弹窗。拖选和右键继续留给浏览器与 DSH。 */
+async function checkRename(page) {
+  const title = page.locator('header [data-dsh-rename][role=button]')
+  const field = page.getByRole('dialog', { name: 'Rename session' }).getByRole('textbox')
+  const original = await title.innerText()
+  const label = title.getByText(original, { exact: true })
+  const icon = title.locator('svg')
+  const showsPen = () => icon.evaluate(el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+  const layout = await title.boundingBox()
+  assert.equal(await showsPen(), false)
+  await label.hover()
+  await settle(page)
+  assert.deepEqual(await title.boundingBox(), layout)
+  assert.equal(await showsPen(), true)
+  assert.match(await label.evaluate(el => getComputedStyle(el).textDecorationLine), /underline/)
+  const pen = await icon.boundingBox()
+  assert.ok(pen?.width && pen.height)
+  await page.mouse.click(pen.x + pen.width / 2, pen.y + pen.height / 2)
+  await field.and(page.locator(':focus')).waitFor()
+  assert.equal(await field.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), original)
+  // Firefox 的 fill 会触发组字事件，原生弹窗会把紧接着的 Escape 留给输入法。
+  await field.pressSequentially('discard')
+  await field.press('Escape')
+  await field.waitFor({ state: 'hidden' })
+  await label.click()
+  assert.equal(await field.inputValue(), original)
+  const renamed = 'Renamed session with a long title that will be truncated'
+  await field.fill(renamed)
+  await field.press('Enter')
+  await field.waitFor({ state: 'hidden' })
+  const text = title.getByText(renamed, { exact: true })
+  await text.waitFor()
+  assert.ok(await text.evaluate(el => el.scrollWidth > el.clientWidth))
+  const { x, y, height } = await text.boundingBox()
+  await page.mouse.move(x + 10, y + height / 2)
+  await page.mouse.down()
+  await page.mouse.move(x + 70, y + height / 2, { steps: 5 })
+  await page.mouse.up()
+  await settle(page)
+  assert.ok(await page.evaluate(() => getSelection().toString().length))
+  assert.equal(await field.isVisible(), false)
+  await text.click({ button: 'right' })
+  const item = page.getByRole('menuitem', { name: /^Rename/ })
+  await item.waitFor()
+  await page.keyboard.press('Escape')
+  await item.waitFor({ state: 'hidden' })
+  await title.press('Enter')
+  assert.equal(await field.inputValue(), renamed)
+  await field.press('Escape')
+  await field.waitFor({ state: 'hidden' })
+}
+
+async function checkSettings(page, input) {
   const setting = page.getByRole('switch', { name: 'Edit queued messages in the main input' })
+  const rename = page.getByRole('switch', { name: 'Rename sessions by clicking the header title' })
   async function open() {
     await page.getByRole('button', { name: 'Plugins', exact: true }).click()
     await page.locator('[data-plugin-package="dsh-fixes"] button').first().click()
     await setting.waitFor()
   }
   await open()
+  assert.equal(await rename.getAttribute('aria-checked'), 'true')
+  await rename.click()
+  await rename.and(page.locator('[aria-checked="false"]')).waitFor()
   assert.equal(await setting.getAttribute('aria-checked'), 'true')
   await setting.click()
   await setting.and(page.locator('[aria-checked="false"]')).waitFor()
@@ -413,11 +470,17 @@ async function checkQueueSetting(page, input) {
   await input.waitFor()
   await open()
   assert.equal(await setting.getAttribute('aria-checked'), 'false')
+  assert.equal(await rename.getAttribute('aria-checked'), 'false')
   await page.locator('button[aria-label="New session in Test"]').evaluate(button => button.click())
   await input.click()
   await page.keyboard.insertText('another fixture')
   await input.press('Enter')
   await page.getByRole('button', { name: 'Stop generating' }).waitFor()
+  await page.locator('header nav > span:last-child > span').first().click()
+  await settle(page)
+  assert.equal(await page.locator('header [data-dsh-rename]').count(), 0)
+  assert.equal(await page.getByRole('dialog', { name: 'Rename session' }).count(), 0)
+  await input.click()
   await page.keyboard.insertText('edit inline')
   await input.press('Enter')
   const dock = page.locator('[data-queue-dock]')
@@ -437,7 +500,8 @@ async function check(engine, url, env) {
     page.setDefaultTimeout(8000)
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.context().route('**/*', route => new URL(route.request().url()).origin === new URL(url).origin ? route.continue() : route.abort())
+    const localOnly = route => new URL(route.request().url()).origin === new URL(url).origin ? route.continue() : route.abort()
+    await context.route('**/*', localOnly)
     await page.goto(url)
     if (engine === firefox) await page.getByRole('button', { name: 'Continue', exact: true }).click()
     const input = page.locator('[data-composer-input][contenteditable=true]:visible')
@@ -452,7 +516,17 @@ async function check(engine, url, env) {
     await checkShimmer(page, input, engine)
     await checkQueue(page, input)
     await page.getByRole('button', { name: 'Stop generating', exact: true }).click()
-    await checkQueueSetting(page, input)
+    await checkRename(page)
+    await checkSettings(page, input)
+    if (engine === chromium) {
+      const zh = await browser.newPage({ locale: 'zh-CN' })
+      zh.setDefaultTimeout(8000)
+      await zh.route('**/*', localOnly)
+      await zh.goto(url)
+      await zh.getByRole('button', { name: '插件', exact: true }).click()
+      await zh.locator('[data-plugin-package="dsh-fixes"]').getByText('非官方修复与体验改进', { exact: true }).waitFor()
+      await zh.close()
+    }
     assert.deepEqual(errors, [])
     console.log('通过 DSH Web 验收', engine.name(), browser.version())
   } finally {
