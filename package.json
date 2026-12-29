@@ -30,7 +30,7 @@
     },
     "client": {
       "platform": "web",
-      "external": ["react"]
+      "external": ["react", "@deepseek-ai/dsh-client-store", "@deepseek-ai/dsh-client-ui-primitives"]
     }
   },
   "scripts": {
@@ -41,6 +41,9 @@
     "test:web": "node test/web.mjs"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.2",
+    "diff": "9.0.0",
     "esbuild": "0.28.2",
     "playwright-core": "1.49.1"
   }

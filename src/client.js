@@ -1,6 +1,8 @@
 import css from './shimmer.css'
 import { installComposerFixes } from './composer.js'
 import { installPluginRowFix } from './plugin-rows.js'
+import { installQueueEditing } from './queue.jsx'
+import { installSettings } from './settings.js'
 import { installSlashMenuFix } from './slash-menu.js'
 
 /** 各浏览器共用输入栏、命令菜单和插件列表修复，Firefox 额外修复软折行退格和文字扫光。 */
@@ -9,6 +11,10 @@ export function apply(ctx) {
   ctx.inject(['slots'], installPluginRowFix)
   ctx.inject(['slots'], installSlashMenuFix)
   ctx.inject(['slots', 'conversation', 'sessions'], scope => installComposerFixes(scope, firefox))
+  ctx.inject(['slots', 'locale'], scope => {
+    const enabled = installSettings(scope)
+    scope.inject(['conversation', 'sessions'], child => installQueueEditing(child, enabled))
+  })
   if (!firefox) return
 
   ctx.effect(() => {
