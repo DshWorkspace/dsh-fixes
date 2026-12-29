@@ -5,48 +5,22 @@
 -  & PropsRenderFactories
 +  & PropsRenderFactories & {
 +    editInComposer: (id: MessageId, text: string) => boolean
-+    composerEdit?: { id: MessageId; busy: boolean; hasText: boolean; save: () => void; cancel: () => void }
++    withdrawingId?: MessageId
 +  }
 @@ -111,3 +114,3 @@
  export function QueueDock({
 -  useSession, useProjection, updateQueue, notify, loadImage, appendToDraft, renderFactorySlot, t,
-+  useSession, useProjection, updateQueue, notify, loadImage, appendToDraft, renderFactorySlot, t, editInComposer, composerEdit,
++  useSession, useProjection, updateQueue, notify, loadImage, appendToDraft, renderFactorySlot, t, editInComposer, withdrawingId,
  }: QueueDockProps) {
 @@ -134,3 +137,4 @@
    const [editing, setEditing] = useState<{ id: MessageId; text: string; original: string } | null>(null)
 -  const [busy, setBusy] = useState<MessageId | null>(null)
 +  const [pending, setBusy] = useState<MessageId | null>(null)
-+  const busy = composerEdit?.busy ? composerEdit.id : pending
++  const busy = withdrawingId ?? pending
    const [collapsed, setCollapsed] = useState(true)
-@@ -187,2 +191,2 @@
--  const interactionActive = queueMutable && (editing !== null || busy !== null)
-+  const interactionActive = queueMutable && (editing !== null || busy !== null || Boolean(composerEdit))
-   const expanded = !collapsed || interactionActive
-@@ -216,2 +220,3 @@
-             const text = textOf(row.content)
-+            const external = composerEdit?.id === row.id ? composerEdit : undefined
-             // Disabled buttons fire no hover events, so these hints stay native titles.
-@@ -263,3 +268,3 @@
-                 {queueMutable && <div className={css.actions}>
--                  {editing?.id === row.id
-+                  {editing?.id === row.id || external
-                     ? (
-@@ -271,4 +276,4 @@
-                             aria-label={t('queue.save')}
--                            disabled={busy !== null || editing.text.trim() === ''}
--                            onClick={() => { void saveEdit() }}
-+                            disabled={busy !== null || (external ? !external.hasText : !editing?.text.trim())}
-+                            onClick={external?.save ?? commitEdit}
-                           >
-@@ -283,3 +288,3 @@
-                             disabled={busy !== null}
--                            onClick={() => { setEditing(null) }}
-+                            onClick={external?.cancel ?? cancelEdit}
-                           >
-@@ -298,5 +303,5 @@
+@@ -298,5 +302,5 @@
                              title={editHint}
--                            disabled={busy !== null || text === null}
-+                            disabled={busy !== null || text === null || Boolean(composerEdit)}
+                             disabled={busy !== null || text === null}
                              onClick={() => {
 -                              if (text !== null) setEditing({ id: row.id, text, original: text })
 +                              if (text !== null && (editing !== null || !editInComposer(row.id, text))) setEditing({ id: row.id, text, original: text })

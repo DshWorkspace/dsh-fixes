@@ -1,61 +1,53 @@
 import { QueueDock } from '@deepseek-ai/dsh-client-ui-conversation/src/client/queue/QueueDock.tsx'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { useMemo, useSyncExternalStore } from 'react'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useLayoutEffect, useSyncExternalStore } from 'react'
+import { forgetReferences, rememberReferences } from './queue-references.js'
 import { createQueueEditor } from './queue-edit.js'
 
 const dock = 'conversation.input.dock'
 const bar = 'conversation.composer.bar'
 const empty = createSnapshotStore(null)
 
-/** 队列行负责呈现原生按钮。已有专属队列视图的来源继续绘制自己的附件和操作。 */
+/** 来源提供可恢复的原始输入和附件。旧版只支持原位更新时继续使用其行内编辑。 */
 function Queue({ editor, native: Native, ...props }) {
-  const editing = useSyncExternalStore(editor.subscribe, editor.getSnapshot)
-  const hasText = Boolean(props.input.draft.trim())
+  const pending = useSyncExternalStore(editor.subscribe, editor.getSnapshot)
   const policy = props.queueComposer
+  const rows = props.useProjection('inbox', value => value?.['next-turn'])
+  useLayoutEffect(() => { void editor.open(policy) }, [editor, policy])
+  useLayoutEffect(() => {
+    if (rows) forgetReferences(props.sessionId, rows)
+  }, [props.sessionId, rows])
   const Dock = policy ? Native : QueueDock
-  return <Dock {...props}
-    editInComposer={(id, text, attachments) => editor.begin(id, text, attachments, policy)}
-    composerEdit={editing && { id: editing.id, busy: editing.busy, hasText, save: () => editor.save(), cancel: editor.cancel }} />
+  return <Dock {...props} editInComposer={editor.begin}
+    withdrawingId={pending?.phase === 'withdrawing' ? pending.id : undefined} />
 }
 
-/** 只替换最终提交，原编辑器仍负责选区、候选菜单、输入法和 Shift+Enter。 */
-function QueueBar({ native: Native, editor = empty, ...props }) {
-  const editing = useSyncExternalStore(editor.subscribe, editor.getSnapshot)
-  const head = props.useProjection('inbox', value => editing && value?.['next-turn']?.[0]?.id)
-  const ready = props.useSession(state => editing?.policy?.canResume(state))
-  const allowed = props.useAccess('session/resumeQueue') !== false
-  const resume = ready && allowed && editing.id === head
-  const { keyboard, t } = props
-  const editKeyboard = useMemo(() => editing && new Proxy(keyboard, {
-    get(target, key) {
-      if (key === 'submit' || key === 'steerQueue') return () => editor.save(resume)
-      if (key === 'arbitrate') return (action, composing) => {
-        const outcome = target.arbitrate(action, composing)
-        if (action !== 'escape' || composing || outcome !== 'pass') return outcome
-        editor.cancel()
-        return 'consumed'
-      }
-      const value = target[key]
-      return typeof value === 'function' ? value.bind(target) : value
-    },
-  }), [keyboard, editor, editing, resume])
-  if (!editing) return <Native {...props} />
-  return <Native {...props} keyboard={editKeyboard} disabled={props.disabled || editing.busy}
-    addFiles={undefined} toggleCommandMenu={undefined} resumeQueue={undefined}
-    t={(key, ...args) => {
-      if (key === 'input.send' || key.startsWith('input.send.')) return resume ? editing.policy.resumeLabel() : t('queue.save')
-      if (key === 'placeholder.steerQueue') return t('queue.edit')
-      return t(key, ...args)
-    }} />
+/** 撤回时输入栏仍可编辑，只有发送入口暂时不可用。 */
+function QueueBar({ native: Native, editor = empty, translate, ...props }) {
+  const pending = useSyncExternalStore(editor.subscribe, editor.getSnapshot)
+  if (!pending) return <Native {...props} />
+  const waiting = pending.phase === 'withdrawing'
+  return <Native {...props} resumeQueue={undefined}
+    useAccess={name => {
+      const access = props.useAccess(name)
+      return name === 'session/prompt' ? false : access
+    }}
+    accessory={<>{props.accessory}<span role="status">{translate(pending.phase)}</span>
+      {!waiting && <Button size="sm" variant="outline" onClick={editor.acknowledge}>
+        {translate(pending.phase === 'conflict' ? 'merge' : 'reviewed')}
+      </Button>}</>} />
 }
 
 export function installQueueEditing(ctx, enabled) {
+  const translate = ctx.locale.bind('dsh-fixes')
+  ctx.effect(() => rememberReferences(ctx, enabled))
   const editors = new WeakMap()
   function editorFor(sessionId) {
     if (sessionId === undefined) return
     const binding = ctx.sessions.binding(sessionId)
     if (!binding) return
-    if (!editors.has(binding)) editors.set(binding, createQueueEditor(binding, enabled, ctx))
+    if (!editors.has(binding)) editors.set(binding, createQueueEditor(binding, enabled, ctx, translate))
     return editors.get(binding)
   }
 
@@ -70,7 +62,7 @@ export function installQueueEditing(ctx, enabled) {
       current = entry
       if (!entry) return
       const Native = entry.component
-      const component = props => <QueueBar {...props} native={Native} editor={editorFor(props.sessionId)} />
+      const component = props => <QueueBar {...props} native={Native} editor={editorFor(props.sessionId)} translate={translate} />
       entry.component = component
       restore = () => { if (entry.component === component) entry.component = Native }
     }
@@ -93,7 +85,8 @@ export function installQueueEditing(ctx, enabled) {
     }, ({ editor, ...props }) => {
       // 已自行接管编辑的旧插件和禁止编辑的队列沿用其原组件。
       const Native = entry.component
-      if (!editor || props.queueEditor || props.queueComposer === false) return <Native {...props} />
+      const legacy = (props.queueEditor || props.queueComposer) && !props.queueComposer?.snapshot
+      if (!editor || props.queueComposer === false || legacy) return <Native {...props} />
       return <Queue {...props} editor={editor} native={Native} />
     })
   }

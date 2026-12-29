@@ -1,105 +1,220 @@
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { serializeDraftPrompt } from '@deepseek-ai/dsh-client-ui-conversation/src/client/input/prompt.ts'
+import { clearBackup, confirmBackup, createBackup, readBackup, saveWorkingDraft, saveWorkingFiles } from './queue-backup.js'
+import { queuedDraft } from './queue-references.js'
 
-/** 编辑队列时不能让斜杠命令先吃掉 Enter 和空格。保留引用补全和输入法仲裁。 */
-function suspendCommands(triggers) {
-  const original = Object.getOwnPropertyDescriptor(triggers, 'track')
-  const track = triggers.track
-  function duringEdit(text, caret, guard, rev) {
-    return track.call(this, text, caret, guard.tier === 'plain' ? { ...guard, tier: 'claimed' } : guard, rev)
-  }
-  Object.defineProperty(triggers, 'track', { configurable: true, value: duringEdit })
-  return () => {
-    if (triggers.track !== duringEdit) return
-    if (original) Object.defineProperty(triggers, 'track', original)
-    else Reflect.deleteProperty(triggers, 'track')
-  }
+/** 撤回期间输入法、粘贴、引用仍由原生编辑器处理。包括其他插件在内的提交都经过同一份会话输入。 */
+function blockSubmission(input) {
+  // 由输入栏持续显示待确认提示，不记录按键，也不在确认后重放。
+  function blocked() {}
+  const methods = ['submit', 'steerQueue']
+  const descriptors = methods.map(key => Object.getOwnPropertyDescriptor(input, key))
+  for (const key of methods) Object.defineProperty(input, key, { configurable: true, value: blocked })
+  return () => methods.forEach((key, index) => {
+    if (Object.getOwnPropertyDescriptor(input, key)?.value !== blocked) return
+    if (descriptors[index]) Object.defineProperty(input, key, descriptors[index])
+    else Reflect.deleteProperty(input, key)
+  })
 }
 
-/** 原消息留在队列，只借用这条会话的空输入框。来源可以补充编辑权限和保存后的队首操作。 */
-export function createQueueEditor({ ctx, session }, enabled, owner) {
-  const edit = createSnapshotStore(null)
+function draftFiles(conversation, ids) {
+  const files = conversation.resolveDraftAttachments(ids)
+  if (files.length !== ids.length) throw new Error('Missing draft attachment')
+  return files.map(({ file }) => ({ name: file.name, blob: file }))
+}
+
+/** 只在用户明确选择合并时追加恢复内容，引用和引文的偏移仍指向对应正文。 */
+function appendDraft(before, after) {
+  if (!after.text) return before
+  const prefix = before.text && before.text + '\n\n'
+  const join = key => [...before[key] ?? [], ...(after[key] ?? []).map(item => ({ ...item, offset: item.offset + prefix.length }))]
+  return { ...before, text: prefix + after.text, references: join('references'), quotes: join('quotes') }
+}
+
+/** 每次点击固定原消息和操作身份。异步任务可以改变交接状态，不能把原文写回正在修改的编辑器。 */
+export function createQueueEditor({ ctx, session, sessionId }, enabled, owner, t) {
+  const status = createSnapshotStore(null)
   const inbox = session.projections.faceOf('inbox')
-  const rows = () => inbox.getSnapshot()?.['next-turn'] ?? []
-  let input
-  let triggers
-  let cleanup
+  const find = id => inbox.getSnapshot()?.['next-turn']?.find(item => item.id === id)
+  const conversation = ctx.get('conversation')
+  let input, key, policy, current, unblock, stopInput
+  let disposed = false
 
-  function finish(clear) {
-    const current = edit.getSnapshot()
-    edit.set(null)
-    cleanup()
-    if (clear) input.setDraft('')
-    current.policy?.set(null)
+  function show(phase) {
+    if (disposed) return
+    if (phase) unblock ??= blockSubmission(input)
+    else { unblock?.(); unblock = undefined }
+    status.set(phase ? { phase, id: current?.id } : null)
   }
 
-  // 原项被领取、会话释放或插件停用时，不将原文留成一条可能重复发送的新消息。
-  function release() {
-    const current = edit.getSnapshot()
-    if (current) finish(input.state.getSnapshot().draft === current.original)
+  function dispose() {
+    disposed = true
+    stopInput?.()
+    unblock?.()
   }
 
-  function checkTarget() {
-    const current = edit.getSnapshot()
-    if (!current || current.busy) return
-    const state = session.getSnapshot()
-    if (state.removed || current.policy?.canEdit(state) === false ||
-        !rows().some(row => row.id === current.id)) release()
+  function attach(files) {
+    if (!files.length) return
+    const drafts = conversation.createDrafts(sessionId, files.map(({ blob, name }) =>
+      new File([blob], name, { type: blob.type })), false)
+    if (!input.addAttachments(drafts.map(item => item.id))) {
+      conversation.releaseDraftAttachments(drafts)
+      throw new Error('Draft unavailable')
+    }
   }
 
-  function begin(id, original, attachments = [], policy) {
-    if (!enabled.getSnapshot() || edit.getSnapshot() || policy?.canBegin() === false) return false
-    input = ctx.get('conversation').input.for(ctx)
+  // DSH 原生草稿只持久化语义正文。附件按真实文件另存，只有发送成功或用户移除后才释放。
+  function follow(entry) {
+    let previous = input.state.getSnapshot()
+    saveWorkingDraft(entry.token, input.draftSnapshot)
+    stopInput = input.state.subscribe(() => {
+      const state = input.state.getSnapshot()
+      const last = previous
+      previous = state
+      try {
+        if (last.draftRev !== state.draftRev) saveWorkingDraft(entry.token, input.draftSnapshot)
+        if (entry.confirmed && state.phase === 'plain' && !state.draft && !state.attachmentIds.length) {
+          forget(entry)
+        } else if (last.attachmentIds !== state.attachmentIds) {
+          const files = draftFiles(conversation, state.attachmentIds)
+          void saveWorkingFiles(key, entry.token, files).catch(() => input.notify('error', t('storage')))
+        }
+      } catch { input.notify('error', t('storage')) }
+    })
+  }
+
+  function forget(entry) {
+    stopInput?.()
+    stopInput = undefined
+    current = undefined
+    void clearBackup(key, entry.token).catch(() => input.notify('error', t('storage')))
+  }
+
+  async function ready(entry) {
+    saveWorkingDraft(entry.token, input.draftSnapshot)
+    await confirmBackup(key, entry.token, input.draftSnapshot)
+    if (disposed || current !== entry) return
+    delete entry.original
+    delete entry.originalFiles
+    entry.confirmed = true
+    show(null)
     const state = input.state.getSnapshot()
-    if (state.phase !== 'plain' || state.draft || state.attachmentIds.length || !input.editor.isEditable()) return false
-    triggers = ctx.get('inputTriggers').sessionOf(ctx)
-    const restore = suspendCommands(triggers)
-    const stopQueue = inbox.subscribe(checkTarget)
-    const stopSession = session.subscribe(checkTarget)
-    // 只在编辑期间保留订阅。正常结束时先清空编辑状态，再撤下两个作用域的清理回调。
-    const stopBinding = ctx.effect(() => release)
-    const stopPlugin = owner.effect(() => release)
-    cleanup = () => { restore(); stopQueue(); stopSession(); stopBinding(); stopPlugin() }
-    edit.set({ id, original, attachments, policy, busy: false })
-    policy?.set(attachments)
-    input.setDraft(original)
+    if (!state.draft && !state.attachmentIds.length) forget(entry)
+  }
+
+  function recover(entry, merge) {
+    const draft = input.draftSnapshot
+    if (!merge && (input.state.getSnapshot().attachmentIds.length || draft.text && draft.text !== entry.draft.text)) {
+      show('conflict')
+      return
+    }
+    if (merge || !draft.text) input.setDraft(merge ? appendDraft(draft, entry.draft) : entry.draft)
+    attach(entry.files)
+    follow(entry)
+    if (merge) void saveWorkingFiles(key, entry.token, draftFiles(conversation, input.state.getSnapshot().attachmentIds))
+      .catch(() => input.notify('error', t('storage')))
+    show(entry.confirmed ? null : 'unknown')
+  }
+
+  async function open(source) {
+    if (input || disposed) return
+    policy = source
+    input = conversation.input.for(ctx)
+    key = [source?.scope ?? 'dsh', sessionId]
+    ctx.effect(() => owner.effect(() => dispose))
+    // 会话切回或刷新时，先核对上次交接。不能在附件尚未恢复时提交一个只剩正文的草稿。
+    unblock = blockSubmission(input)
+    try {
+      const revision = input.state.getSnapshot().draftRev
+      const record = await readBackup(key)
+      if (disposed || current || !record) return
+      current = record
+      if (input.state.getSnapshot().draftRev !== revision) show('conflict')
+      else recover(record, false)
+    } catch {
+      if (current) show('storage')
+      else input.notify('error', t('storage'))
+    } finally {
+      if (!disposed && !status.getSnapshot()) show(null)
+    }
+  }
+
+  async function withdraw(entry, row, prepare) {
+    try {
+      const files = await prepare()
+      if (disposed || current !== entry) return
+      attach(files)
+      const ids = input.state.getSnapshot().attachmentIds
+      const all = draftFiles(conversation, ids)
+      await createBackup(key, { ...entry, originalFiles: files }, all)
+      if (disposed || current !== entry) return
+      entry.saved = true
+      follow(entry)
+      // 首次写入期间也可继续增删附件，撤回前补齐这段时间的变动。
+      const latest = input.state.getSnapshot().attachmentIds
+      if (ids !== latest) await saveWorkingFiles(key, entry.token, draftFiles(conversation, latest))
+      if (disposed || current !== entry) return
+    } catch {
+      if (!disposed && current === entry) show('backupFailed')
+      return
+    }
+    try {
+      // 只比较队列中的原项。用户在等待期间修改、清空或重新输入正文都不会改变撤回目标。
+      const latest = find(entry.id)
+      if (!latest || JSON.stringify(latest.content) !== JSON.stringify(row.content) || policy?.canBegin() === false) {
+        show('changed')
+        return
+      }
+      const result = policy?.withdraw
+        ? await policy.withdraw(entry.original)
+        : await session.updateQueue(entry.id, { kind: 'remove' })
+      if (disposed || current !== entry) return
+      if (!result.ok) {
+        show(['session/queue-item-not-found', 'session/queue-item-changed'].includes(result.error.code) ? 'changed' : 'unknown')
+        return
+      }
+      await ready(entry)
+    } catch { if (current === entry) show('unknown') }
+  }
+
+  function begin(id, text, attachments = []) {
+    if (!enabled.getSnapshot() || !input || current || disposed || policy?.canBegin() === false) return false
+    const row = find(id)
+    const state = input.state.getSnapshot()
+    if (!row || state.phase !== 'plain' || state.draft || state.attachmentIds.length || !input.editor.isEditable()) return false
+    const source = policy?.snapshot(id, attachments)
+    if (policy && !source) {
+      input.notify('error', t('unsupported'))
+      return false
+    }
+    const body = source?.draft.text ?? text
+    const draft = queuedDraft(sessionId, row, body) ?? source?.draft ?? { text: body, references: [] }
+    current = { token: randomUUID(), id, original: source?.original ?? row, draft, confirmed: false }
+    show('withdrawing')
+    input.setDraft(draft)
     input.focus()
+    void withdraw(current, row, source?.files ?? (() => []))
     return true
   }
 
-  /** 只有主动提交暂停的队首才允许继续。异步保存前后都检查同一个 ID。 */
-  async function save(resume = false) {
-    const current = edit.getSnapshot()
-    if (!current || current.busy) return
-    const { id, policy } = current
-    const atHead = () => policy?.canResume(session.getSnapshot()) && rows()[0]?.id === id
-    const start = resume && atHead()
-    const { draftRev, draft: body } = input.state.getSnapshot()
-    if (!body.trim() && !current.attachments.length) return
-    const draft = input.draftSnapshot
-    const saving = { ...current, busy: true }
-    edit.set(saving)
+  /** 不以队列行消失推断撤回成功。回执不明时只让用户确认保留草稿，绝不自动提交。 */
+  async function acknowledge() {
+    const entry = current
+    const phase = status.getSnapshot()?.phase
+    if (!entry || disposed || !phase || phase === 'withdrawing') return
     try {
-      const text = draft.references.length || draft.quotes?.length
-        ? await serializeDraftPrompt(draft, (source, ref) => triggers.serializeReference(source, ref, new AbortController().signal))
-        : draft.text
-      if (edit.getSnapshot() !== saving) return
-      const result = await session.updateQueue(id, { kind: 'edit', content: [{ type: 'text', text }] })
-      if (edit.getSnapshot() !== saving) return
-      if (!result.ok) throw new Error(result.error.message)
-      finish(input.state.getSnapshot().draftRev === draftRev)
-    } catch (error) {
-      if (edit.getSnapshot() !== saving) return
-      input.notify('error', error.message)
-      edit.set(current)
-      checkTarget()
-      return
-    }
-    if (start && atHead()) await policy.resume(id)
+      if (phase === 'conflict') recover(entry, true)
+      else if (phase === 'backupFailed') {
+        if (entry.saved) forget(entry)
+        else current = undefined
+        show(null)
+      } else if (entry.saved || entry.files) {
+        if (!stopInput) follow(entry)
+        await ready(entry)
+      } else { current = undefined; show(null) }
+      input.focus()
+    } catch { show('storage') }
   }
 
-  return { subscribe: edit.subscribe, getSnapshot: edit.getSnapshot, begin, save, cancel() {
-    const current = edit.getSnapshot()
-    if (current && !current.busy) finish(true)
-  } }
+  return { getSnapshot: status.getSnapshot, subscribe: status.subscribe, begin, open, acknowledge }
 }

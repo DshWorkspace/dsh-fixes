@@ -10,7 +10,10 @@ const queue = fileURLToPath(import.meta.resolve(conversation + '/src/client/queu
 const patch = await readFile(new URL('queue.patch', import.meta.url), 'utf8')
 const contents = applyPatch(await readFile(queue, 'utf8'), patch)
 if (contents === false) throw new Error('无法应用 DSH QueueDock 补丁')
-const license = await readFile(new URL('LICENSE', import.meta.resolve(conversation + '/package.json')), 'utf8')
+const licenses = await Promise.all([[conversation, 'LICENSE'], ['idb-keyval', 'LICENCE']].map(async ([name, file]) => {
+  const text = await readFile(new URL(file, import.meta.resolve(name + '/package.json')), 'utf8')
+  return `/*! ${name}\n${text.trim()} */`
+}))
 
 await mkdir(new URL('../dist/', import.meta.url), { recursive: true })
 const result = await build({
@@ -31,7 +34,7 @@ const result = await build({
     },
   }],
   banner: {
-    js: `/*! ${license.trim()} */\nwindow.__ModuleLoader__.load({ id: ${JSON.stringify(pkg.name)}, factory: (require) => { const module = { exports: {} };`,
+    js: `${licenses.join('\n')}\nwindow.__ModuleLoader__.load({ id: ${JSON.stringify(pkg.name)}, factory: (require) => { const module = { exports: {} };`,
   },
   footer: { js: 'return module.exports; }' },
 })

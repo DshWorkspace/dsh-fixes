@@ -6,12 +6,28 @@ const name = 'dsh-fixes'
 const display = 'settings.general.group.display.item'
 const labels = {
   zh: {
+    withdrawing: '正在撤回，可继续编辑。确认后才能发送。',
+    backupFailed: '未能完整备份，未发起撤回。请核对原消息和附件。',
+    changed: '原消息已变化或已被领取，请核对队列和历史，避免重复发送。',
+    unknown: '撤回结果未确认，请核对队列和历史，避免重复发送。',
+    storage: '草稿备份未能更新，请保留当前页面。',
+    unsupported: '此消息有无法转入草稿的内容，仍在队列中编辑。',
+    conflict: '另有撤回的草稿，当前输入已保留。',
+    merge: '追加到当前草稿', reviewed: '已核对，保留草稿',
     title: '在主输入框编辑排队消息', error: '无法保存排队消息编辑设置。',
-    description: '主输入框已有草稿、附件或正在使用命令时，仍在队列行内编辑。',
+    description: '点编辑将消息撤回到主输入框，重新排队时放到队尾。已有草稿时仍在行内编辑。',
   },
   en: {
+    withdrawing: 'Withdrawing… Keep editing. Sending is available after confirmation.',
+    backupFailed: 'Backup failed. Withdrawal was not requested. Check the message and attachments.',
+    changed: 'The original message changed or was taken. Check the queue and history before sending.',
+    unknown: 'Withdrawal unconfirmed. Check the queue and history before sending.',
+    storage: 'Could not update the draft backup. Keep this page open.',
+    unsupported: 'Some content cannot be moved to the main input. Edit inline instead.',
+    conflict: 'A withdrawn draft is also available. Your current input was kept.',
+    merge: 'Append to draft', reviewed: 'Checked, keep draft',
     title: 'Edit queued messages in the main input', error: 'Could not save the queue editing preference.',
-    description: 'Edit inline when the main input already has a draft, attachments, or an active command.',
+    description: 'Withdraw to the main input. Queueing again moves it to the end. Existing drafts keep editing inline.',
   },
 }
 
