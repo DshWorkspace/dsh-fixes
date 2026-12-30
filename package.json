@@ -51,5 +51,8 @@
     "fake-indexeddb": "6.2.9",
     "idb-keyval": "6.3.0",
     "playwright-core": "1.49.1"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.20.1"
   }
 }

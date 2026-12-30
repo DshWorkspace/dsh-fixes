@@ -1,6 +1,5 @@
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import { createElement as h, useSyncExternalStore } from 'react'
+import { createElement as h, useState, useSyncExternalStore } from 'react'
 
 const name = 'dsh-fixes'
 const display = 'settings.general.group.display.item'
@@ -41,44 +40,52 @@ const labels = {
   },
 }
 
-function Preference({ preference, Row, t }) {
-  const checked = useSyncExternalStore(preference.subscribe, preference.getSnapshot)
-  if (!Row) return h('label', null, t('title'), ' ', h(Switch, { label: t('title'), checked, onChange: preference.set }))
-  // 借用通用设置中的原生开关行，读写只连接本插件的浏览器偏好。
-  return h(Row, {
-    useDeveloperTools: select => select(checked),
-    setEnabled: async value => preference.set(value),
+function Preference({ checked, change, disabled, Row, t }) {
+  const [failed, setFailed] = useState(false)
+  // 原生行通过拒绝的 Promise 呈现保存错误。
+  async function setEnabled(value) {
+    if (!await change(value)) throw new Error(t('error'))
+  }
+  if (Row && !disabled) return h(Row, {
+    useDeveloperTools: select => select(checked), setEnabled,
     t: key => t(key.split('.')[1]),
   })
+  return h('label', null, t('title'), ' ', h(Switch, {
+    label: t('title'), checked, disabled,
+    onChange: value => { setFailed(false); setEnabled(value).catch(() => setFailed(true)) },
+  }), failed && h('span', { role: 'alert' }, t('error')))
 }
 
-function Settings({ view, preferences, rows, t }) {
+function Settings({ view, usePreferences, change, rows, t }) {
   const Row = useSyncExternalStore(rows.subscribe, rows.getSnapshot)
+  const { status, value, writable } = usePreferences(state => state)
   if (view === 'summary') return t('summary')
-  return Object.entries(preferences).map(([key, preference]) =>
-    h(Preference, { key, preference, Row, t: field => t(key + '.' + field) }))
+  if (status !== 'ready') return null
+  return ['rename', 'queue'].map(key => h(Preference, {
+    key, checked: value[key], disabled: !writable, Row,
+    change: next => change(key, next), t: field => t(key + '.' + field),
+  }))
 }
 
-export function installSettings(ctx) {
-  const preferences = {
-    rename: createSnapshotStore(true, { persist: { name: 'dsh.fixes.rename-in-header' } }),
-    queue: createSnapshotStore(true, { persist: { name: 'dsh.fixes.queue-in-composer' } }),
-  }
+export function installSettings(ctx, config) {
   ctx.effect(() => ctx.locale.register(name, labels))
   const rows = {
     subscribe: listener => ctx.slots.subscribe(display, listener),
     getSnapshot: () => ctx.slots.entries(display).find(row => row.options.id === 'developer-tools')?.component,
   }
   // 组合包只显示组件详情入口，独立安装则使用整包详情。
-  ctx.slots.inject('plugins.bundle.config', () => ctx.inject(['remote.pluginManager'], async scope => {
+  ctx.slots.inject('plugins.bundle.config', () => ctx.inject(['remote.pluginManager', 'configForms'], async scope => {
     const bundles = await scope.get('remote.pluginManager').listBundles({ names: ['dsh-workspace'] })
     const owner = bundles.ok && bundles.value.find(pkg => pkg.enabled &&
       pkg.rows.some(row => row.rowId === name && row.moduleName === name))
+    const preferences = scope.configForms.get(name)
     scope.slots.register({
       name: owner ? 'plugins.row.config' : 'plugins.bundle.config',
       key: owner ? owner.name + '#' + name : name, locale: name,
-      inject: () => ({ preferences, rows }),
+      inject: () => ({ hooks: { preferences }, change: (key, value) => preferences.set(key, value), rows }),
     }, Settings)
   }).dispose)
-  return preferences
+  // 编辑和改名也在没有设置页的客户端生效，直接订阅行配置。
+  const source = field => ({ getSnapshot: () => field.get(), subscribe: fn => field.subscribe(fn) })
+  return { rename: source(config.rename), queue: source(config.queue) }
 }

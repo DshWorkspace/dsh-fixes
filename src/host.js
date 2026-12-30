@@ -1,2 +1,8 @@
-/** 宿主只注册 Web 插件入口，修复在浏览器中运行。 */
+import z from '@deepseek-ai/schemastery'
+
+export const Config = z.object({
+  rename: z.boolean().default(true).volatile(),
+  queue: z.boolean().default(true).volatile(),
+})
+
 export function apply() {}

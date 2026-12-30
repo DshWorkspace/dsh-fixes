@@ -478,7 +478,7 @@ async function checkRename(page) {
   await field.waitFor({ state: 'hidden' })
 }
 
-async function checkSettings(page, input) {
+async function checkSettings(page, input, url) {
   const setting = page.getByRole('switch', { name: 'Edit queued messages in the main input' })
   const rename = page.getByRole('switch', { name: 'Rename sessions by clicking the header title' })
   async function open() {
@@ -487,9 +487,20 @@ async function checkSettings(page, input) {
     await setting.waitFor()
   }
   await open()
+  // 第二个浏览器不共用站点数据，修改要从 Profile 同步到已打开的详情页。
+  const other = await page.context().browser().newPage({ locale: 'en-US' })
+  await other.addInitScript(() => localStorage.setItem('dsh.fixes.rename-in-header', 'false'))
+  await other.route('**/*', route => new URL(route.request().url()).origin === new URL(page.url()).origin ? route.continue() : route.abort())
+  await other.goto(url)
+  await other.getByRole('button', { name: 'Plugins', exact: true }).click()
+  await other.locator('[data-plugin-package="dsh-fixes"] button').first().click()
+  const mirrored = other.getByRole('switch', { name: 'Rename sessions by clicking the header title' })
+  await mirrored.and(other.locator('[aria-checked="true"]')).waitFor()
   assert.equal(await rename.getAttribute('aria-checked'), 'true')
   await rename.click()
   await rename.and(page.locator('[aria-checked="false"]')).waitFor()
+  await mirrored.and(other.locator('[aria-checked="false"]')).waitFor()
+  await other.close()
   assert.equal(await setting.getAttribute('aria-checked'), 'true')
   await setting.click()
   await setting.and(page.locator('[aria-checked="false"]')).waitFor()
@@ -517,6 +528,12 @@ async function checkSettings(page, input) {
   await dock.getByRole('button', { name: 'Cancel editing' }).click()
   await dock.getByRole('button', { name: 'Remove queued message' }).click()
   await page.getByRole('button', { name: 'Stop generating' }).click()
+  // 两个浏览器引擎复用同一 Profile，离开前恢复开关。
+  await open()
+  for (const item of [rename, setting]) {
+    await item.click()
+    await item.and(page.locator('[aria-checked="true"]')).waitFor()
+  }
 }
 
 async function check(engine, url, env) {
@@ -544,7 +561,7 @@ async function check(engine, url, env) {
     await checkQueue(page, input)
     await page.getByRole('button', { name: 'Stop generating', exact: true }).click()
     await checkRename(page)
-    await checkSettings(page, input)
+    await checkSettings(page, input, url)
     if (engine === chromium) {
       const zh = await browser.newPage({ locale: 'zh-CN' })
       zh.setDefaultTimeout(8000)
@@ -576,7 +593,7 @@ let server, exited
 try {
   await seed(home)
   const fixture = 'file:' + join(import.meta.dirname, 'components')
-  await promisify(execFile)(dsh, ['plugin', '--profile', 'web', 'add', archive, fixture, '--offline', '--ignore-scripts'],
+  await promisify(execFile)(dsh, ['plugin', '--profile', 'web', 'add', archive, fixture, '--ignore-scripts'],
     { env, cwd: home, timeout: 120000 })
   server = spawn(dsh, ['web', '--no-open', '--host', '127.0.0.1', '--port', '0'], { env, cwd: home, stdio: ['ignore', 'pipe', 'inherit'] })
   exited = once(server, 'close')
