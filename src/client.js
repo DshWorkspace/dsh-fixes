@@ -1,3 +1,4 @@
+import './code-font.module.css'
 import css from './shimmer.css'
 import { installComposerFixes } from './composer.js'
 import { installPluginRowFix } from './plugin-rows.js'

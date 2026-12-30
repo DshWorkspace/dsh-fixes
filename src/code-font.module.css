@@ -1,0 +1,9 @@
+/* 先在根节点保留宿主的定义，避免 body 上的声明遮住继承值。 */
+:where(:root) {
+  --dsh-fixes-root-mono: var(--dsw-font-mono);
+}
+
+/* DSH 在 body 上合并用户字体和内置字体。用零权重让已有的主题规则优先。 */
+:where(body) {
+  --dsw-font-mono: var(--dsh-fixes-root-mono, var(--ds-font-family-code));
+}

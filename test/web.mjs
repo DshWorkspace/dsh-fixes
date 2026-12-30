@@ -203,7 +203,9 @@ async function checkComponents(page, enabled) {
   const entry = page.locator('[data-plugin-package="fixture-parts"]')
   if (!await entry.isVisible()) await page.getByRole('button', { name: 'Back to plugins' }).click()
   await entry.getByRole('button').click()
-  const rows = page.locator('[data-plugin-detail="fixture-parts"] [data-plugin-rows]')
+  const bundle = page.locator('[data-plugin-detail="fixture-parts"]')
+  const rows = bundle.locator('[data-plugin-rows]')
+  const source = bundle.locator('[data-plugin-source] code').first()
   const row = id => rows.locator(`[data-plugin-row$=":${id}"]`)
   const identifiers = id => row(id).locator('code:visible').allTextContents()
   const example = row('fixture-parts')
@@ -224,6 +226,8 @@ async function checkComponents(page, enabled) {
   // 模拟 DSH 切换代码字体，检查已挂载的标识以及进入配置页后重新渲染的标识。
   const override = await page.addStyleTag({ content: 'body { --dsh-font-family-code: FixtureMono; }' })
   const customFont = await font(identifier)
+  assert.equal(await font(source), customFont, '代码来源应与组件标识使用相同的字体')
+  assert.equal(await font(bundle.locator('code[data-plugin-name]')), customFont)
   assert.equal(await font(description), enabled ? textFont : codeFont)
   if (!enabled) {
     assert.equal(customFont, codeFont)
@@ -232,6 +236,21 @@ async function checkComponents(page, enabled) {
   }
   assert.match(customFont, /^FixtureMono,/)
   assert.equal(await font(row('extra-1').getByText('Component description')), textFont)
+
+  // 根节点、主题和局部组件都可以单独指定等宽字体，移除后恢复当前代码字体。
+  const theme = await page.addStyleTag({ content: `
+    :root { --dsw-font-mono: RootMono; }
+    [data-plugin-source] { --dsw-font-mono: LocalMono; }
+  ` })
+  assert.equal(await font(identifier), 'RootMono')
+  assert.equal(await font(source), 'LocalMono')
+  await theme.evaluate(node => {
+    node.textContent = 'body { --dsw-font-mono: ThemeMono; }'
+    document.head.prepend(node)
+  })
+  assert.equal(await font(identifier), 'ThemeMono')
+  await theme.evaluate(node => node.remove())
+  assert.equal(await font(source), customFont)
 
   const filter = rows.getByRole('searchbox')
   await filter.fill('alias')
@@ -254,6 +273,7 @@ async function checkComponents(page, enabled) {
   }
   await override.evaluate(node => node.remove())
   assert.equal(await font(identifier), codeFont)
+  assert.equal(await font(source), codeFont)
 }
 
 async function checkLifecycle(page, input) {
@@ -270,6 +290,13 @@ async function checkLifecycle(page, input) {
     await checkComponents(page, enabled)
     await page.locator('button[aria-label="New session in Test"]').evaluate(button => button.click())
     await input.click()
+    // 离开插件管理页后，其他界面的等宽字体仍随插件启停。
+    const [mono, code] = await input.evaluate(el => {
+      const style = getComputedStyle(el)
+      return ['--dsw-font-mono', '--ds-font-family-code'].map(name => style.getPropertyValue(name).trim())
+    })
+    assert.ok(code)
+    assert.equal(mono, enabled ? code : '')
     await input.press('Control+a')
     await paste(input, 'first\nsecond\n')
     assert.equal(await draft(input), 'first\nsecond\n')
