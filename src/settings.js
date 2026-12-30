@@ -76,7 +76,7 @@ export function installSettings(ctx, config) {
   }
   // 组合包只显示组件详情入口，独立安装则使用整包详情。
   ctx.slots.inject('plugins.bundle.config', () => ctx.inject(['remote.pluginManager', 'configForms'], async scope => {
-    const bundles = await scope.get('remote.pluginManager').listBundles({ names: ['dsh-workspace'] })
+    const bundles = await scope.get('remote.pluginManager').listBundles({ names: ['@lingsamuel/dsh-workspace', 'dsh-workspace'] })
     const owner = bundles.ok && bundles.value.find(pkg => pkg.enabled &&
       pkg.rows.some(row => row.rowId === name && row.moduleName === name))
     const preferences = scope.configForms.get(name)
