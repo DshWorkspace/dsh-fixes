@@ -1,5 +1,6 @@
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import { createElement as h, useState, useSyncExternalStore } from 'react'
+import css from './settings.module.css'
 
 const name = 'dsh-fixes'
 const display = 'settings.general.group.display.item'
@@ -61,10 +62,10 @@ function Settings({ view, usePreferences, change, rows, t }) {
   const { status, value, writable } = usePreferences(state => state)
   if (view === 'summary') return t('summary')
   if (status !== 'ready') return null
-  return ['rename', 'queue'].map(key => h(Preference, {
+  return h('div', { className: css.fixPreferences }, ['rename', 'queue'].map(key => h(Preference, {
     key, checked: value[key], disabled: !writable, Row,
     change: next => change(key, next), t: field => t(key + '.' + field),
-  }))
+  })))
 }
 
 export function installSettings(ctx, config) {
