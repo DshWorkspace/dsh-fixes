@@ -277,6 +277,18 @@ async function checkComponents(page, enabled) {
 }
 
 async function checkLifecycle(page, input) {
+  // 另一页保持会话打开，验证旧包装被其他插件持有时，重载仍能原地继续编辑。
+  const chat = await page.context().newPage()
+  chat.setDefaultTimeout(8000)
+  await chat.goto(page.url())
+  const composer = chat.locator('[data-composer-input][contenteditable=true]:visible')
+  await composer.waitFor()
+  await chat.evaluate(() => window.wrapFixtureComposer())
+  await chat.locator('button[aria-label="New session in Test"]').evaluate(button => button.click())
+  await chat.locator('[data-fixture-bar]').waitFor({ state: 'attached' })
+  await composer.press('Control+a')
+  let text = 'draft'
+  await chat.keyboard.insertText(text)
   const entry = page.locator('[data-plugin-package="dsh-fixes"]')
   const title = 'Unofficial Fixes & Improvements'
   const toggle = page.getByRole('switch', { name: 'Enable ' + title, exact: true })
@@ -288,6 +300,15 @@ async function checkLifecycle(page, input) {
     await toggle.click()
     await toggle.and(page.locator(`[aria-checked="${enabled}"]:enabled`)).waitFor()
     await checkComponents(page, enabled)
+    await chat.waitForFunction(on => !!getComputedStyle(document.body).getPropertyValue('--dsw-font-mono').trim() === on, enabled)
+    assert.equal(await draft(composer), text)
+    await composer.press('End')
+    await composer.press('x')
+    await settle(chat)
+    text += 'x'
+    assert.equal(await chat.locator('[data-slot-error="conversation.composer.bar"]').count(), 0, '重载时输入栏崩溃')
+    assert.equal(await draft(composer), text)
+    assert.equal(await chat.locator('[data-fixture-bar]').count(), 1, '不应覆盖后加载的输入栏组件')
     await page.locator('button[aria-label="New session in Test"]').evaluate(button => button.click())
     await input.click()
     // 离开插件管理页后，其他界面的等宽字体仍随插件启停。
@@ -316,6 +337,7 @@ async function checkLifecycle(page, input) {
     await input.press('Escape')
     if (enabled) await checkSlashMenu(page, input)
   }
+  await chat.close()
 }
 
 /** 本地模拟模型暂不回复，让 DSH 保持真实的生成状态。 */

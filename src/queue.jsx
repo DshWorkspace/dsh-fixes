@@ -39,6 +39,20 @@ function QueueBar({ native: Native, editor = empty, translate, ...props }) {
       </Button>}</>} />
 }
 
+/** 输入栏持有所有子插槽，保留原条目和 inject，只装饰渲染组件。 */
+function wrapQueueBar(entry, editorFor, translate) {
+  const Native = entry.component
+  const component = props => editorFor
+    ? <QueueBar {...props} native={Native} editor={editorFor(props.sessionId)} translate={translate} />
+    : <Native {...props} />
+  entry.component = component
+  return () => {
+    // 后加载的插件可能仍持有这个组件。切断旧作用域，让保留的引用直接渲染原输入栏。
+    editorFor = translate = undefined
+    if (entry.component === component) entry.component = Native
+  }
+}
+
 export function installQueueEditing(ctx, enabled) {
   const translate = ctx.locale.bind('dsh-fixes')
   ctx.effect(() => rememberReferences(ctx, enabled))
@@ -51,7 +65,6 @@ export function installQueueEditing(ctx, enabled) {
     return editors.get(binding)
   }
 
-  // 输入栏持有所有子插槽，不能重新声明。保留原条目和 inject，只装饰渲染组件。
   ctx.effect(() => {
     let current
     let restore
@@ -60,11 +73,7 @@ export function installQueueEditing(ctx, enabled) {
       if (entry === current) return
       restore?.()
       current = entry
-      if (!entry) return
-      const Native = entry.component
-      const component = props => <QueueBar {...props} native={Native} editor={editorFor(props.sessionId)} translate={translate} />
-      entry.component = component
-      restore = () => { if (entry.component === component) entry.component = Native }
+      restore = entry && wrapQueueBar(entry, editorFor, translate)
     }
     const stop = ctx.slots.subscribe(bar, sync)
     sync()
