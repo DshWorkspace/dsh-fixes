@@ -1,6 +1,7 @@
 /* 保留原生标题的截断宽度及拖选行为。标题前可能还有上级会话的分隔符。 */
 [data-dsh-rename] {
   -webkit-app-region: no-drag;
+  align-items: baseline;
   cursor: pointer;
 }
 
@@ -14,6 +15,9 @@
 [data-dsh-rename] > svg {
   flex: none;
   margin-inline-start: -6px;
+  /* SVG 的基线在底边。沿用原生标题字号，将图标中心对准基线上方半个大写字高，排除行距与下划线。 */
+  font-size: 14px;
+  translate: 0 calc(50% - 0.5cap);
   color: var(--dsw-alias-label-secondary);
   pointer-events: none;
   opacity: 0;
